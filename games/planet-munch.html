@@ -1,0 +1,537 @@
+<!doctype html><html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Planet Munch</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at top,#29283e,#0f1019);display:grid;place-items:center;height:100vh;height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);overflow:hidden;overscroll-behavior:none}
+canvas{display:block;width:min(100vw,54.054vh);width:min(100vw,calc((100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * .54054));aspect-ratio:400 / 740;touch-action:none;user-select:none;-webkit-user-select:none;box-shadow:0 16px 80px #0006;cursor:pointer}
+@media(min-width:600px) and (min-height:840px){canvas{max-width:478px;border-radius:24px}}
+</style></head><body><canvas width="800" height="1480" aria-label="Planet Munch"></canvas>
+<script>((canvas,preview)=>{
+  "use strict"
+  const id="planet-munch",title="Planet Munch",accent="#affb84"
+  // Game coordinates are always 400 × 740. Cover illustrations use 240 × 272.
+const c = canvas.getContext('2d'),
+  tau = 2 * Math.PI,
+  ink = '#211e38',
+  white = '#fffdf6'
+c.scale(2, 2)
+c.lineCap = c.lineJoin = 'round'
+const { sin, cos, abs, floor, round, hypot, min, max, PI } = Math
+const clamp = (x, a, b) => max(a, min(b, x)),
+  rand = (a, b) => a + Math.random() * (b - a)
+const inside = (x, y, l, t, w, h) => x >= l && y >= t && x < l + w && y < t + h
+function transform(x, y, s, angle, draw) {
+  c.save()
+  c.translate(x, y)
+  c.rotate(angle)
+  c.scale(s, s)
+  draw()
+  c.restore()
+}
+function grad(y, h, ...colors) {
+  const g = c.createLinearGradient(0, y, 0, y + h)
+  colors.forEach((v, i) => g.addColorStop(i / (colors.length - 1), v))
+  return g
+}
+function paint(fill, edge, w) {
+  if (fill) {
+    c.fillStyle = fill
+    c.fill()
+  }
+  if (edge) {
+    c.strokeStyle = edge
+    c.lineWidth = w || 2
+    c.stroke()
+  }
+}
+function box(x, y, w, h, r, col, edge, lw) {
+  c.beginPath()
+  c.roundRect(x, y, w, h, r)
+  paint(col, edge, lw)
+}
+function oval(x, y, rx, ry, col, edge, lw) {
+  c.beginPath()
+  c.ellipse(x, y, rx, ry, 0, 0, tau)
+  paint(col, edge, lw)
+}
+function dot(x, y, r, col, edge, w) {
+  oval(x, y, r, r, col, edge, w)
+}
+function path(points, fill, edge, w) {
+  c.beginPath()
+  c.moveTo(...points[0])
+  for (const p of points.slice(1)) {
+    if (p.length === 2) c.lineTo(...p)
+    else if (p.length === 4) c.quadraticCurveTo(...p)
+    else c.bezierCurveTo(...p)
+  }
+  if (fill) c.closePath()
+  paint(fill, edge, w)
+}
+function line(x, y, X, Y, color, w) {
+  path(
+    [
+      [x, y],
+      [X, Y],
+    ],
+    null,
+    color,
+    w,
+  )
+}
+function label(str, x, y, size, color = white, align = 'center', weight = 800) {
+  c.textBaseline = 'middle'
+  c.textAlign = align
+  c.font = weight + ' ' + size + 'px "Trebuchet MS",Arial,sans-serif'
+  c.fillStyle = color
+  c.fillText(str, x, y + 1)
+}
+function sparkle(x, y, r, col = white) {
+  path(
+    [
+      [x, y - r],
+      [x + r * 0.2, y - r * 0.15],
+      [x + r * 0.75, y],
+      [x + r * 0.2, y + r * 0.15],
+      [x, y + r],
+      [x - r * 0.2, y + r * 0.15],
+      [x - r * 0.75, y],
+      [x - r * 0.2, y - r * 0.15],
+    ],
+    col,
+  )
+}
+function eye(x, y, r, col = ink) {
+  oval(x, y, r, r * 1.24, col)
+  dot(x - r * 0.25, y - r * 0.48, r * 0.36, '#fff')
+}
+function meter(x, y, w, h, t, col, base = '#0004') {
+  box(x, y, w, h, h / 2, base)
+  if (t > 0) box(x, y, clamp(w * t, h, w), h, h / 2, col)
+}
+function button(x, y, w, h, str, col = accent, fg = ink, size = 16) {
+  box(x, y + 4, w, h, 14, '#17142966')
+  box(x, y, w, h, 14, col)
+  label(str, x + w / 2, y + h / 2, size, fg)
+}
+function readStore(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem('ugg-' + id + key)) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+function writeStore(key, value) {
+  try {
+    localStorage.setItem('ugg-' + id + key, JSON.stringify(value))
+  } catch {}
+}
+let audio,
+  muted = readStore('-mute', false),
+  best = readStore('-best', 0)
+function tone(n = 600, duration = 0.12, type = 'sine') {
+  if (!audio || muted) return
+  const o = audio.createOscillator(),
+    g = audio.createGain(),
+    now = audio.currentTime
+  o.type = type
+  o.frequency.setValueAtTime(n, now)
+  o.frequency.exponentialRampToValueAtTime(n * 1.35, now + duration)
+  g.gain.setValueAtTime(0.075, now)
+  g.gain.exponentialRampToValueAtTime(0.0001, now + duration)
+  o.connect(g)
+  g.connect(audio.destination)
+  o.start()
+  o.stop(now + duration)
+}
+let time = 0,
+  paused = false,
+  result = null,
+  particles = [],
+  held = false
+function burst(x, y, color, n = 12) {
+  for (let i = 0; i < n; i++)
+    particles.push({ x, y, color, vx: rand(-123, 123), vy: rand(-180, 5), age: 0.55, r: rand(2, 5) })
+}
+function pop(x, y, text, color = white) {
+  particles.push({ x, y, text, color, vx: 0, vy: -58, age: 0.9 })
+}
+function fx(dt) {
+  for (const p of particles) {
+    p.age -= dt
+    p.x += p.vx * dt
+    p.y += p.vy * dt
+    c.globalAlpha = clamp(p.age * 3, 0, 1)
+    if (p.text) label(p.text, p.x, p.y, 17, p.color)
+    else {
+      p.vy += 385 * dt
+      dot(p.x, p.y, p.r, p.color)
+    }
+  }
+  c.globalAlpha = 1
+  particles = particles.filter((p) => p.age > 0)
+}
+function record(value) {
+  if (value > best) {
+    best = value
+    writeStore('-best', value)
+  }
+}
+function finish(header, summary, score) {
+  if (result) return
+  record(score)
+  held = false
+  result = { header, summary }
+  tone(390, 0.45, 'triangle')
+}
+function topbar() {
+  box(12, 10, 376, 48, 18, '#161328e8')
+  label(title, 28, 34, 20, white, 'left')
+  const x = 316
+  path(
+    [
+      [x - 12, 30],
+      [x - 7, 30],
+      [x - 1, 24],
+      [x - 1, 44],
+      [x - 7, 38],
+      [x - 12, 38],
+    ],
+    accent,
+  )
+  if (muted) {
+    line(x + 4, 30, x + 11, 38, accent, 2)
+    line(x + 4, 38, x + 11, 30, accent, 2)
+  } else
+    path(
+      [
+        [x + 4, 28],
+        [x + 12, 34, x + 4, 40],
+      ],
+      null,
+      accent,
+      2.6,
+    )
+  for (const a of [354, 363]) box(a, 25, 5, 18, 2, white)
+}
+function overlay() {
+  box(0, 0, 400, 740, 0, '#120d29b0')
+  box(35, 221, 330, 298, 28, '#26233f', '#ffffff36')
+  label(title.toUpperCase(), 200, 257, 13, accent)
+  label(result?.header || 'Paused', 200, 303, 30)
+  label(result?.summary || 'Your game is on hold.', 200, 346, 16)
+  button(67, 378, 266, 53, result ? 'Play again' : 'Resume')
+  const home = location.pathname.endsWith('/games/' + id + '.html')
+  if (!result) button(67, 450, home ? 127 : 266, 44, 'Restart', '#413e60', white)
+  if (home) button(result ? 67 : 206, 450, result ? 266 : 127, 44, 'Arcade', '#413e60', white)
+}
+function restart() {
+  paused = false
+  result = null
+  particles = []
+  time = 0
+  held = false
+  reset()
+}
+function run() {
+  restart()
+  function point(e) {
+    const b = canvas.getBoundingClientRect()
+    return [((e.clientX - b.left) * 400) / b.width, ((e.clientY - b.top) * 740) / b.height]
+  }
+  canvas.onpointerdown = (e) => {
+    if (!e.isPrimary || e.button !== 0) return
+    try {
+      audio ??= new AudioContext()
+      if (audio.state === 'suspended') audio.resume()
+    } catch {}
+    const [x, y] = point(e)
+    if (paused || result) {
+      if (inside(x, y, 67, 378, 266, 53)) {
+        if (result) restart()
+        else paused = false
+      } else if (inside(x, y, 67, 450, 266, 44)) {
+        if (location.pathname.endsWith('/games/' + id + '.html') && (result || x >= 206))
+          location.href = '../index.html'
+        else if (!result) {
+          if (typeof clearProgress === 'function') clearProgress()
+          restart()
+        }
+      }
+      return
+    }
+    if (y <= 60) {
+      if (x >= 339) {
+        paused = true
+        held = false
+      } else if (x > 286) {
+        muted = !muted
+        writeStore('-mute', muted)
+        tone()
+      }
+      return
+    }
+    canvas.setPointerCapture(e.pointerId)
+    held = true
+    input('down', x, y)
+  }
+  canvas.onpointermove = (e) => {
+    if (e.isPrimary && held && !result && !paused) input('move', ...point(e))
+  }
+  canvas.onpointerup = (e) => {
+    if (e.isPrimary && held) {
+      held = false
+      if (!result && !paused) input('up', ...point(e))
+    }
+  }
+  canvas.onpointercancel = () => (held = false)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && !result) {
+      paused = true
+      held = false
+    }
+  })
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !result) {
+      paused = !paused
+      held = false
+    }
+  })
+  let last = performance.now()
+  function frame(now) {
+    const dt = paused || result ? 0 : clamp((now - last) / 1000, 0, 0.05)
+    last = now
+    time += dt
+    if (dt) update(dt)
+    draw()
+    fx(dt)
+    topbar()
+    if (paused || result) overlay()
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+}
+
+  const colors = ['#c0ff70', '#60f7e1', '#ffc56c', '#d1afff', '#fffba6']
+const stages = ['Seed moon', 'Little planet', 'Gas giant', 'Supernova', 'Galaxy']
+const targets = [0, 12, 30, 55, 90, 130]
+let planet, rocks, level, total, score, lives, chain, combo, immune, active, trail
+function space(w, h) {
+  box(0, 0, w, h, 0, grad(0, h, '#101433', '#3f317d', '#181640'))
+  for (let i = 0; i < 6; i++) {
+    const x = w * 0.55 + sin(i) * w * 0.38,
+      y = ((i + 1) * h) / 7
+    const g = c.createRadialGradient(x, y, 0, x, y, w * 0.52)
+    g.addColorStop(0, i % 2 ? '#b453ee36' : '#51c3ff38')
+    g.addColorStop(1, '#38236d00')
+    dot(x, y, w * 0.52, g)
+  }
+  for (let i = 0; i < 115; i++) {
+    const x = (i * i * 7.3 + i * 57) % w,
+      y = (i * 53.7 + 13 * cos(i) + time * 3) % h
+    if (i % 9) dot(x, y, ((i % 5) + 1) * 0.32, '#ffffff91')
+    else sparkle(x, y, 4 + sin(time * 3 + i), '#fffbcd')
+  }
+}
+function globe(x, y, r, n, face = false) {
+  transform(x, y, r / 50, -0.28, () => {
+    if (face) {
+      oval(0, 0, 78, 19, null, '#e5d0ff', 6)
+      dot(0, 0, 54, '#fff3')
+    }
+    const g = c.createRadialGradient(-18, -22, 1, 0, 0, 54)
+    g.addColorStop(0, '#ffffdf')
+    g.addColorStop(0.44, colors[n])
+    g.addColorStop(1, ['#22a87d', '#337abe', '#ec5866', '#8442bd', '#fb7738'][n])
+    dot(0, 0, 50, g, face ? '#262147' : '#fff9', face ? 3 : 2)
+    c.save()
+    c.clip()
+    for (let j = 0; j < 3; j++)
+      path(
+        [
+          [-58, -25 + 27 * j],
+          [20, 5 + 27 * j, 62, -25 + 27 * j],
+        ],
+        null,
+        '#fcffdf55',
+        j * 3 + 5,
+      )
+    oval(-21, -31, 10, 5, '#ffffffad')
+    if (face) {
+      for (const a of [-1, 1]) {
+        oval(23 * a, 6, 7, 4, '#ff869b')
+        eye(a * 17, -5, 6)
+      }
+      oval(0, 6, 7, 4 + abs(sin(time * 6)) * 5, ink)
+    }
+    c.restore()
+    if (face)
+      path(
+        [
+          [-78, 0],
+          [-78, 26, 78, 26, 78, 0],
+        ],
+        null,
+        '#fff2b2',
+        6,
+      )
+  })
+}
+function hazard(x, y, r) {
+  transform(x, y, r / 22, time * 0.7, () => {
+    const pts = Array.from({ length: 20 }, (_, i) => [
+      cos((i * PI) / 10) * (i % 2 ? 15 : 23),
+      sin((i * PI) / 10) * (i % 2 ? 15 : 23),
+    ])
+    path(pts, '#ff466c', '#ffbdad', 2)
+    dot(0, 0, 12, '#9b2058')
+    line(-5, -5, 5, 5, white, 3)
+    line(-5, 5, 5, -5, white, 3)
+  })
+}
+function cover() {
+  space(240, 272)
+  globe(118, 135, 66, 0, true)
+  globe(187, 44, 18, 2)
+  globe(48, 227, 23, 3)
+  hazard(203, 200, 19)
+  sparkle(42, 79, 12)
+  sparkle(145, 240, 9)
+}
+function rock(bad = false, fresh = false) {
+  let x, y
+  for (let i = 0; i < 80; i++) {
+    x = rand(24, 376)
+    y = rand(150, 653)
+    if (
+      hypot(x - planet.x, y - planet.y) > (bad ? 140 : 70) &&
+      rocks.every((o) => hypot(o.x - x, o.y - y) > 38)
+    )
+      break
+  }
+  const a = rand(0, tau),
+    v = bad ? rand(28, 52) + level * 8 : rand(9, 26)
+  return {
+    x,
+    y,
+    r: bad ? 17 : rand(7, 15),
+    vx: cos(a) * v,
+    vy: sin(a) * v,
+    n: floor(rand(0, 5)),
+    bad,
+    delay: fresh ? 0.35 : 0,
+  }
+}
+function reset() {
+  planet = { x: 200, y: 370, r: 24, tx: 200, ty: 370 }
+  rocks = []
+  trail = []
+  level = total = score = chain = combo = immune = 0
+  lives = 3
+  active = false
+  for (let i = 0; i < 21; i++) rocks.push(rock(i >= 18))
+}
+function input(type, x, y) {
+  if (type === 'up') return
+  active = true
+  planet.tx = clamp(x, 18, 382)
+  planet.ty = clamp(y, 139, 660)
+}
+function update(dt) {
+  if (!active) return
+  const p = planet
+  immune = max(0, immune - dt)
+  combo = max(0, combo - dt)
+  if (!combo) chain = 0
+  const dx = p.tx - p.x,
+    dy = p.ty - p.y,
+    s = min(1, (dt * 370) / (hypot(dx, dy) || 1))
+  p.x = clamp(p.x + dx * s, p.r, 400 - p.r)
+  p.y = clamp(p.y + dy * s, 116 + p.r, 683 - p.r)
+  trail.unshift([p.x, p.y])
+  if (trail.length > 13) trail.pop()
+  for (let i = 0; i < rocks.length; i++) {
+    const o = rocks[i]
+    o.delay = max(0, o.delay - dt)
+    o.x += o.vx * dt
+    o.y += o.vy * dt
+    if (o.x < o.r || o.x > 400 - o.r) o.vx *= -1
+    if (o.y < 121 + o.r || o.y > 680 - o.r) o.vy *= -1
+    o.x = clamp(o.x, o.r, 400 - o.r)
+    o.y = clamp(o.y, 121 + o.r, 680 - o.r)
+    const d = hypot(o.x - p.x, o.y - p.y)
+    if (o.delay) continue
+    if (!o.bad && d < p.r + 38) {
+      o.x += (p.x - o.x) * dt * 6
+      o.y += (p.y - o.y) * dt * 6
+    }
+    if (d > p.r + o.r * 0.74) continue
+    if (o.bad) {
+      if (immune) continue
+      lives--
+      immune = 1.8
+      chain = combo = 0
+      tone(100, 0.33, 'triangle')
+      burst(p.x, p.y, '#ff6084', 22)
+      if (!lives) return finish('Lost in space', score + ' points  ·  ' + total + ' planets', score)
+    } else {
+      total++
+      chain = min(8, chain + 1)
+      combo = 1.25
+      score += chain * 10
+      tone(280 + chain * 69)
+      burst(o.x, o.y, colors[o.n], 7)
+      pop(o.x, o.y, '+' + chain * 10)
+      if (total >= targets[level + 1]) {
+        if (level === 4) return finish('Galaxy complete!', score + ' points  ·  130 planets', score)
+        level++
+        lives = min(3, lives + 1)
+        immune = 2
+        rocks.push(rock(true, true))
+        pop(200, 260, stages[level], accent)
+        tone(1080, 0.3)
+      }
+      p.r = 24 + level * 4 + (4 * (total - targets[level])) / (targets[level + 1] - targets[level])
+    }
+    rocks[i] = rock(o.bad, true)
+  }
+}
+function draw() {
+  space(400, 740)
+  box(15, 67, 370, 52, 15, '#16132bcb')
+  label(stages[level], 29, 86, 16, colors[level], 'left')
+  label(total + ' / ' + targets[level + 1], 208, 86, 14)
+  for (let i = 0; i < 3; i++) dot(313 + i * 22, 86, 7, i < lives ? '#ff6f93' : '#51456a')
+  meter(
+    29,
+    102,
+    340,
+    7,
+    (total - targets[level]) / (targets[level + 1] - targets[level]),
+    colors[level],
+    '#ffffff21',
+  )
+  for (const o of rocks) {
+    c.globalAlpha = o.delay ? 0.45 : 1
+    if (o.bad) hazard(o.x, o.y, o.r)
+    else globe(o.x, o.y, o.r, o.n)
+  }
+  c.globalAlpha = 1
+  const p = planet
+  trail.forEach(([x, y], i) => dot(x, y, p.r * (1 - i / 14), '#b6eeff12'))
+  if (immune) dot(p.x, p.y, p.r + 8, '#fdffed33', white, 2)
+  globe(p.x, p.y, p.r + sin(time * 4), level, true)
+  if (chain > 1) label('×' + chain, p.x, p.y - p.r - 16, 18, accent)
+  if (!active) {
+    box(43, 442, 314, 74, 18, '#16132bee')
+    label('Drag to gobble planets', 200, 466, 20, accent)
+    label('Avoid red spikes  •  Reach 130', 200, 493, 14)
+  }
+  box(12, 688, 376, 40, 14, '#121029da')
+  label('SCORE   ' + score, 28, 708, 16, white, 'left')
+  label('BEST   ' + max(score, best), 371, 708, 14, accent, 'right')
+}
+
+  if(preview){cover()}else{run()}
+  })(document.querySelector("canvas"),false)</script></body></html>

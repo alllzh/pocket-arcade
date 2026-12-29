@@ -1,0 +1,585 @@
+<!doctype html><html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ocean Evolution</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at top,#29283e,#0f1019);display:grid;place-items:center;height:100vh;height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);overflow:hidden;overscroll-behavior:none}
+canvas{display:block;width:min(100vw,54.054vh);width:min(100vw,calc((100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * .54054));aspect-ratio:400 / 740;touch-action:none;user-select:none;-webkit-user-select:none;box-shadow:0 16px 80px #0006;cursor:pointer}
+@media(min-width:600px) and (min-height:840px){canvas{max-width:478px;border-radius:24px}}
+</style></head><body><canvas width="800" height="1480" aria-label="Ocean Evolution"></canvas>
+<script>((canvas,preview)=>{
+  "use strict"
+  const id="ocean-evolution",title="Ocean Evolution",accent="#6befed"
+  // Game coordinates are always 400 × 740. Cover illustrations use 240 × 272.
+const c = canvas.getContext('2d'),
+  tau = 2 * Math.PI,
+  ink = '#211e38',
+  white = '#fffdf6'
+c.scale(2, 2)
+c.lineCap = c.lineJoin = 'round'
+const { sin, cos, abs, floor, round, hypot, min, max, PI } = Math
+const clamp = (x, a, b) => max(a, min(b, x)),
+  rand = (a, b) => a + Math.random() * (b - a)
+const inside = (x, y, l, t, w, h) => x >= l && y >= t && x < l + w && y < t + h
+function transform(x, y, s, angle, draw) {
+  c.save()
+  c.translate(x, y)
+  c.rotate(angle)
+  c.scale(s, s)
+  draw()
+  c.restore()
+}
+function grad(y, h, ...colors) {
+  const g = c.createLinearGradient(0, y, 0, y + h)
+  colors.forEach((v, i) => g.addColorStop(i / (colors.length - 1), v))
+  return g
+}
+function paint(fill, edge, w) {
+  if (fill) {
+    c.fillStyle = fill
+    c.fill()
+  }
+  if (edge) {
+    c.strokeStyle = edge
+    c.lineWidth = w || 2
+    c.stroke()
+  }
+}
+function box(x, y, w, h, r, col, edge, lw) {
+  c.beginPath()
+  c.roundRect(x, y, w, h, r)
+  paint(col, edge, lw)
+}
+function oval(x, y, rx, ry, col, edge, lw) {
+  c.beginPath()
+  c.ellipse(x, y, rx, ry, 0, 0, tau)
+  paint(col, edge, lw)
+}
+function dot(x, y, r, col, edge, w) {
+  oval(x, y, r, r, col, edge, w)
+}
+function path(points, fill, edge, w) {
+  c.beginPath()
+  c.moveTo(...points[0])
+  for (const p of points.slice(1)) {
+    if (p.length === 2) c.lineTo(...p)
+    else if (p.length === 4) c.quadraticCurveTo(...p)
+    else c.bezierCurveTo(...p)
+  }
+  if (fill) c.closePath()
+  paint(fill, edge, w)
+}
+function line(x, y, X, Y, color, w) {
+  path(
+    [
+      [x, y],
+      [X, Y],
+    ],
+    null,
+    color,
+    w,
+  )
+}
+function label(str, x, y, size, color = white, align = 'center', weight = 800) {
+  c.textBaseline = 'middle'
+  c.textAlign = align
+  c.font = weight + ' ' + size + 'px "Trebuchet MS",Arial,sans-serif'
+  c.fillStyle = color
+  c.fillText(str, x, y + 1)
+}
+function sparkle(x, y, r, col = white) {
+  path(
+    [
+      [x, y - r],
+      [x + r * 0.2, y - r * 0.15],
+      [x + r * 0.75, y],
+      [x + r * 0.2, y + r * 0.15],
+      [x, y + r],
+      [x - r * 0.2, y + r * 0.15],
+      [x - r * 0.75, y],
+      [x - r * 0.2, y - r * 0.15],
+    ],
+    col,
+  )
+}
+function eye(x, y, r, col = ink) {
+  oval(x, y, r, r * 1.24, col)
+  dot(x - r * 0.25, y - r * 0.48, r * 0.36, '#fff')
+}
+function meter(x, y, w, h, t, col, base = '#0004') {
+  box(x, y, w, h, h / 2, base)
+  if (t > 0) box(x, y, clamp(w * t, h, w), h, h / 2, col)
+}
+function button(x, y, w, h, str, col = accent, fg = ink, size = 16) {
+  box(x, y + 4, w, h, 14, '#17142966')
+  box(x, y, w, h, 14, col)
+  label(str, x + w / 2, y + h / 2, size, fg)
+}
+function readStore(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem('ugg-' + id + key)) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+function writeStore(key, value) {
+  try {
+    localStorage.setItem('ugg-' + id + key, JSON.stringify(value))
+  } catch {}
+}
+let audio,
+  muted = readStore('-mute', false),
+  best = readStore('-best', 0)
+function tone(n = 600, duration = 0.12, type = 'sine') {
+  if (!audio || muted) return
+  const o = audio.createOscillator(),
+    g = audio.createGain(),
+    now = audio.currentTime
+  o.type = type
+  o.frequency.setValueAtTime(n, now)
+  o.frequency.exponentialRampToValueAtTime(n * 1.35, now + duration)
+  g.gain.setValueAtTime(0.075, now)
+  g.gain.exponentialRampToValueAtTime(0.0001, now + duration)
+  o.connect(g)
+  g.connect(audio.destination)
+  o.start()
+  o.stop(now + duration)
+}
+let time = 0,
+  paused = false,
+  result = null,
+  particles = [],
+  held = false
+function burst(x, y, color, n = 12) {
+  for (let i = 0; i < n; i++)
+    particles.push({ x, y, color, vx: rand(-123, 123), vy: rand(-180, 5), age: 0.55, r: rand(2, 5) })
+}
+function pop(x, y, text, color = white) {
+  particles.push({ x, y, text, color, vx: 0, vy: -58, age: 0.9 })
+}
+function fx(dt) {
+  for (const p of particles) {
+    p.age -= dt
+    p.x += p.vx * dt
+    p.y += p.vy * dt
+    c.globalAlpha = clamp(p.age * 3, 0, 1)
+    if (p.text) label(p.text, p.x, p.y, 17, p.color)
+    else {
+      p.vy += 385 * dt
+      dot(p.x, p.y, p.r, p.color)
+    }
+  }
+  c.globalAlpha = 1
+  particles = particles.filter((p) => p.age > 0)
+}
+function record(value) {
+  if (value > best) {
+    best = value
+    writeStore('-best', value)
+  }
+}
+function finish(header, summary, score) {
+  if (result) return
+  record(score)
+  held = false
+  result = { header, summary }
+  tone(390, 0.45, 'triangle')
+}
+function topbar() {
+  box(12, 10, 376, 48, 18, '#161328e8')
+  label(title, 28, 34, 20, white, 'left')
+  const x = 316
+  path(
+    [
+      [x - 12, 30],
+      [x - 7, 30],
+      [x - 1, 24],
+      [x - 1, 44],
+      [x - 7, 38],
+      [x - 12, 38],
+    ],
+    accent,
+  )
+  if (muted) {
+    line(x + 4, 30, x + 11, 38, accent, 2)
+    line(x + 4, 38, x + 11, 30, accent, 2)
+  } else
+    path(
+      [
+        [x + 4, 28],
+        [x + 12, 34, x + 4, 40],
+      ],
+      null,
+      accent,
+      2.6,
+    )
+  for (const a of [354, 363]) box(a, 25, 5, 18, 2, white)
+}
+function overlay() {
+  box(0, 0, 400, 740, 0, '#120d29b0')
+  box(35, 221, 330, 298, 28, '#26233f', '#ffffff36')
+  label(title.toUpperCase(), 200, 257, 13, accent)
+  label(result?.header || 'Paused', 200, 303, 30)
+  label(result?.summary || 'Your game is on hold.', 200, 346, 16)
+  button(67, 378, 266, 53, result ? 'Play again' : 'Resume')
+  const home = location.pathname.endsWith('/games/' + id + '.html')
+  if (!result) button(67, 450, home ? 127 : 266, 44, 'Restart', '#413e60', white)
+  if (home) button(result ? 67 : 206, 450, result ? 266 : 127, 44, 'Arcade', '#413e60', white)
+}
+function restart() {
+  paused = false
+  result = null
+  particles = []
+  time = 0
+  held = false
+  reset()
+}
+function run() {
+  restart()
+  function point(e) {
+    const b = canvas.getBoundingClientRect()
+    return [((e.clientX - b.left) * 400) / b.width, ((e.clientY - b.top) * 740) / b.height]
+  }
+  canvas.onpointerdown = (e) => {
+    if (!e.isPrimary || e.button !== 0) return
+    try {
+      audio ??= new AudioContext()
+      if (audio.state === 'suspended') audio.resume()
+    } catch {}
+    const [x, y] = point(e)
+    if (paused || result) {
+      if (inside(x, y, 67, 378, 266, 53)) {
+        if (result) restart()
+        else paused = false
+      } else if (inside(x, y, 67, 450, 266, 44)) {
+        if (location.pathname.endsWith('/games/' + id + '.html') && (result || x >= 206))
+          location.href = '../index.html'
+        else if (!result) {
+          if (typeof clearProgress === 'function') clearProgress()
+          restart()
+        }
+      }
+      return
+    }
+    if (y <= 60) {
+      if (x >= 339) {
+        paused = true
+        held = false
+      } else if (x > 286) {
+        muted = !muted
+        writeStore('-mute', muted)
+        tone()
+      }
+      return
+    }
+    canvas.setPointerCapture(e.pointerId)
+    held = true
+    input('down', x, y)
+  }
+  canvas.onpointermove = (e) => {
+    if (e.isPrimary && held && !result && !paused) input('move', ...point(e))
+  }
+  canvas.onpointerup = (e) => {
+    if (e.isPrimary && held) {
+      held = false
+      if (!result && !paused) input('up', ...point(e))
+    }
+  }
+  canvas.onpointercancel = () => (held = false)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && !result) {
+      paused = true
+      held = false
+    }
+  })
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !result) {
+      paused = !paused
+      held = false
+    }
+  })
+  let last = performance.now()
+  function frame(now) {
+    const dt = paused || result ? 0 : clamp((now - last) / 1000, 0, 0.05)
+    last = now
+    time += dt
+    if (dt) update(dt)
+    draw()
+    fx(dt)
+    topbar()
+    if (paused || result) overlay()
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+}
+
+  const waters = [
+  ['#52ece2', '#1589c2', '#073666'],
+  ['#6cdacf', '#3255af', '#20185d'],
+  ['#477ead', '#29366e', '#101232'],
+]
+const reefs = ['Sunlit reef', 'Twilight trench', 'Midnight zone']
+const species = ['#ffd650', '#ff8a63', '#ac9aff', '#55ffd7', '#ff6595']
+const growth = [0, 7, 18, 33, 55]
+let fish, shoal, depth, xp, hearts, cd, playing, spawnIn, bubbles, shield, feed, swim
+function seabed(w, h, l) {
+  box(0, 0, w, h, 0, grad(0, h, ...waters[l]))
+  for (let i = 0; i < 6; i++) {
+    const x = (i * w) / 4 + sin(i + time * 0.4) * 10
+    path(
+      [
+        [x, 0],
+        [x + 25, 0],
+        [x - h * 0.26, h * 0.75],
+        [x - h * 0.43, h * 0.75],
+      ],
+      grad(0, h * 0.75, '#d8fffa45', '#afffff00'),
+    )
+  }
+  for (let i = 0; i < 44; i++) {
+    const x = (i * 47.653 + sin(i + time) * 5) % w,
+      y = h - ((i * 73.884 + time * ((i % 5) + 6)) % h)
+    dot(x, y, 1 + (i % 5), '#ccfffd14', '#bcffff70', 1)
+  }
+  for (let i = 0; i < 18; i++) {
+    const x = ((i * w) / 15 + w - ((time * 8) % w)) % w,
+      y = h - 23 - (1 + sin(i * 5)) * h * 0.05
+    path(
+      [
+        [x, h],
+        [x + 30, h - 45, x, y],
+      ],
+      null,
+      '#03346380',
+      13,
+    )
+    oval(x, y + 5, 10, 16, '#03346380')
+  }
+  for (let i = 0; i < 10; i++) {
+    const x = (i * w) / 9,
+      y = h - 10 - (i % 3) * 13
+    if (i % 3 === 1) {
+      const col = l === 2 ? '#9d82ed' : '#f28698'
+      line(x, y, x - 5, y - 42, col, 8)
+      path(
+        [
+          [x - 2, y - 21],
+          [x + 15, y - 19, x + 14, y - 37],
+        ],
+        null,
+        col,
+        7,
+      )
+      path(
+        [
+          [x - 4, y - 31],
+          [x - 24, y - 29, x - 21, y - 49],
+        ],
+        null,
+        col,
+        7,
+      )
+    }
+    oval(x, h, 49, h - y + 9, i % 2 ? '#102c53' : '#123962')
+  }
+}
+function swimmer(x, y, r, n, flip = false, danger = false) {
+  transform(x, y, r / 32, 0, () => {
+    if (flip) c.scale(-1, 1)
+    const col = species[n]
+    transform(-29, 0, 1, sin(time * 10 + y) * 0.18, () => {
+      path(
+        [
+          [2, 0],
+          [-28, -26, -24, -10],
+          [-20, 0, -24, 10],
+          [-28, 26, 2, 0],
+        ],
+        col,
+        ink,
+        2,
+      )
+    })
+    path(
+      [
+        [-16, -12],
+        [-15, -39, 10, -29],
+        [2, -16],
+      ],
+      col,
+      ink,
+      2,
+    )
+    oval(0, 0, 34, 24, grad(-25, 50, col, col, '#fff6d2'), ink, 2.4)
+    if (n % 2 === 0) {
+      path(
+        [
+          [-12, -20],
+          [-24, -1, -10, 19],
+        ],
+        null,
+        '#fff8dc',
+        6,
+      )
+      path(
+        [
+          [-3, -21],
+          [-11, -7, -5, 4],
+        ],
+        null,
+        '#fff8dc',
+        4,
+      )
+    } else for (let i = 0; i < 4; i++) dot(i * 6 - 20, -7 + sin(i * 3) * 7, 3, '#ffefab')
+    oval(-7, 9, 10, 6, col, ink, 1.5)
+    dot(14, -5, 10, white)
+    eye(16, -5, 6)
+    if (danger) {
+      line(9, -16, 22, -11, ink, 3)
+      path(
+        [
+          [12, 10],
+          [29, 6],
+          [27, 14],
+          [23, 10],
+          [19, 15],
+        ],
+        white,
+        ink,
+        1.4,
+      )
+    } else
+      path(
+        [
+          [18, 9],
+          [22, 14, 27, 8],
+        ],
+        null,
+        ink,
+        2,
+      )
+  })
+}
+function cover() {
+  seabed(240, 272, 0)
+  swimmer(138, 64, 18, 3, true)
+  swimmer(189, 84, 12, 2, true)
+  swimmer(106, 141, 60, 0)
+  sparkle(46, 87, 9)
+  sparkle(188, 166, 12)
+}
+function reset() {
+  fish = { y: 368, vy: 0, r: 18 }
+  playing = false
+  xp = depth = cd = shield = feed = swim = 0
+  hearts = 3
+  spawnIn = 1
+  shoal = [
+    { x: 274, y: 368, n: 0, v: 78 },
+    { x: 362, y: 225, n: 2, v: 64 },
+    { x: 437, y: 535, n: 0, v: 72 },
+  ]
+  bubbles = []
+}
+function input(type) {
+  if (type === 'down') {
+    playing = true
+    fish.vy = -175
+    tone(430, 0.09)
+  }
+}
+function update(dt) {
+  if (!playing) return
+  swim += dt
+  cd = max(0, cd - dt)
+  shield = max(0, shield - dt)
+  fish.vy = clamp(fish.vy + (held ? -780 : 650) * dt, -232, 220)
+  fish.y += fish.vy * dt
+  if (fish.y < 125 + fish.r || fish.y > 644 - fish.r) fish.vy = 0
+  fish.y = clamp(fish.y, 125 + fish.r, 644 - fish.r)
+  if (Math.random() < dt * 14) bubbles.push({ x: 74 - fish.r, y: fish.y, r: rand(1, 4) })
+  for (const b of bubbles) {
+    b.x -= dt * 86
+    b.y -= dt * 40
+  }
+  bubbles = bubbles.filter((b) => b.x > 0)
+  spawnIn -= dt
+  if (spawnIn <= 0) {
+    feed++
+    const n = feed % 11 === 0 ? -1 : feed % 3 === 0 ? depth + 1 : floor(rand(0, depth + 1))
+    let y = rand(171, 594)
+    if (shoal.some((f) => f.x > 345 && abs(f.y - y) < 79)) y = y > 380 ? y - 162 : y + 162
+    shoal.push({ x: 455, y, n, v: rand(82, 107) + depth * 13 })
+    spawnIn = rand(0.8, 1.16) - depth * 0.065
+  }
+  for (const o of shoal) {
+    o.x -= o.v * dt
+    o.y += sin(swim * 3 + o.v) * dt * 19
+    if (hypot(o.x - 92, o.y - fish.y) > (o.n < 0 ? 16 : 12 + o.n * 6) + fish.r * 0.78) continue
+    const bad = o.n > depth
+    if (bad && cd) continue
+    o.x = -120
+    if (bad && !shield) {
+      cd = 2
+      hearts--
+      tone(92, 0.32, 'triangle')
+      burst(92, fish.y, '#fe587c')
+      if (!hearts) return finish('Back to the reef', xp + ' bites  ·  Level ' + (depth + 1), xp)
+    } else if (o.n === -1) {
+      shield = 6
+      tone(890)
+      pop(128, fish.y - 35, 'Shield!', accent)
+    } else {
+      xp++
+      tone(500 + 50 * (xp % 6))
+      burst(110, fish.y, species[o.n], 10)
+      if (xp === growth[depth + 1]) {
+        if (xp === 55) return finish('Ocean royalty!', xp + ' bites  ·  All zones', xp)
+        depth++
+        hearts = min(3, hearts + 1)
+        fish.r += 6
+        shield = 4
+        pop(186, fish.y - 40, 'Level ' + (depth + 1) + '!', white)
+      } else pop(130, fish.y - 20, '+1')
+    }
+  }
+  shoal = shoal.filter((o) => o.x > -64)
+}
+function draw() {
+  seabed(400, 740, min(2, depth))
+  box(14, 67, 372, 53, 16, '#071935ac')
+  label(reefs[min(2, depth)], 28, 86, 16, white, 'left')
+  label(xp + ' / ' + growth[depth + 1], 247, 86, 15)
+  for (let i = 0; i < 3; i++) label('♥', 316 + 22 * i, 85, 21, i < hearts ? '#ff839c' : '#566681')
+  meter(28, 103, 344, 7, (xp - growth[depth]) / (growth[depth + 1] - growth[depth]), accent)
+  for (const b of bubbles) dot(b.x, b.y, b.r, null, '#aaffff', 1)
+  for (const o of shoal) {
+    if (o.n < 0) {
+      dot(o.x, o.y, 17, '#64fff47a', accent)
+      sparkle(o.x, o.y, 12)
+      continue
+    }
+    const r = 12 + o.n * 6,
+      danger = o.n > depth
+    swimmer(o.x, o.y, r, o.n, true, danger)
+    if (danger) {
+      dot(o.x, o.y - r - 11, 10, '#ff4664')
+      label('!', o.x, o.y - r - 11, 15)
+    }
+  }
+  const y = fish.y + (!playing ? sin(time * 3) * 4 : 0)
+  if (shield > 0 || cd > 0) dot(92, y, fish.r * 1.5, '#ffffff30', shield ? accent : '#ff9baa', 3)
+  transform(92, y, 1, fish.vy * 0.001, () => swimmer(0, 0, fish.r, depth))
+  if (!playing) {
+    box(32, 430, 336, 83, 22, '#0b2144eb')
+    label('Hold to rise  •  Release to dive', 200, 456, 19, accent)
+    label('Eat small fish. Dodge the red !', 200, 486, 15)
+  }
+  box(14, 675, 372, 51, 18, '#081634de')
+  label('LV ' + (depth + 1), 32, 700, 15, accent, 'left')
+  label(shield ? 'Shield  ' + Math.ceil(shield) + 's' : 'Bites   ' + xp, 186, 700, 17)
+  label('Best  ' + max(best, xp), 366, 700, 15, white, 'right')
+}
+
+  if(preview){cover()}else{run()}
+  })(document.querySelector("canvas"),false)</script></body></html>

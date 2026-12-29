@@ -1,0 +1,586 @@
+<!doctype html><html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Merge Monsters</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at top,#29283e,#0f1019);display:grid;place-items:center;height:100vh;height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);overflow:hidden;overscroll-behavior:none}
+canvas{display:block;width:min(100vw,54.054vh);width:min(100vw,calc((100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * .54054));aspect-ratio:400 / 740;touch-action:none;user-select:none;-webkit-user-select:none;box-shadow:0 16px 80px #0006;cursor:pointer}
+@media(min-width:600px) and (min-height:840px){canvas{max-width:478px;border-radius:24px}}
+</style></head><body><canvas width="800" height="1480" aria-label="Merge Monsters"></canvas>
+<script>((canvas,preview)=>{
+  "use strict"
+  const id="merge-monsters",title="Merge Monsters",accent="#d6baff"
+  // Game coordinates are always 400 × 740. Cover illustrations use 240 × 272.
+const c = canvas.getContext('2d'),
+  tau = 2 * Math.PI,
+  ink = '#211e38',
+  white = '#fffdf6'
+c.scale(2, 2)
+c.lineCap = c.lineJoin = 'round'
+const { sin, cos, abs, floor, round, hypot, min, max, PI } = Math
+const clamp = (x, a, b) => max(a, min(b, x)),
+  rand = (a, b) => a + Math.random() * (b - a)
+const inside = (x, y, l, t, w, h) => x >= l && y >= t && x < l + w && y < t + h
+function transform(x, y, s, angle, draw) {
+  c.save()
+  c.translate(x, y)
+  c.rotate(angle)
+  c.scale(s, s)
+  draw()
+  c.restore()
+}
+function grad(y, h, ...colors) {
+  const g = c.createLinearGradient(0, y, 0, y + h)
+  colors.forEach((v, i) => g.addColorStop(i / (colors.length - 1), v))
+  return g
+}
+function paint(fill, edge, w) {
+  if (fill) {
+    c.fillStyle = fill
+    c.fill()
+  }
+  if (edge) {
+    c.strokeStyle = edge
+    c.lineWidth = w || 2
+    c.stroke()
+  }
+}
+function box(x, y, w, h, r, col, edge, lw) {
+  c.beginPath()
+  c.roundRect(x, y, w, h, r)
+  paint(col, edge, lw)
+}
+function oval(x, y, rx, ry, col, edge, lw) {
+  c.beginPath()
+  c.ellipse(x, y, rx, ry, 0, 0, tau)
+  paint(col, edge, lw)
+}
+function dot(x, y, r, col, edge, w) {
+  oval(x, y, r, r, col, edge, w)
+}
+function path(points, fill, edge, w) {
+  c.beginPath()
+  c.moveTo(...points[0])
+  for (const p of points.slice(1)) {
+    if (p.length === 2) c.lineTo(...p)
+    else if (p.length === 4) c.quadraticCurveTo(...p)
+    else c.bezierCurveTo(...p)
+  }
+  if (fill) c.closePath()
+  paint(fill, edge, w)
+}
+function line(x, y, X, Y, color, w) {
+  path(
+    [
+      [x, y],
+      [X, Y],
+    ],
+    null,
+    color,
+    w,
+  )
+}
+function label(str, x, y, size, color = white, align = 'center', weight = 800) {
+  c.textBaseline = 'middle'
+  c.textAlign = align
+  c.font = weight + ' ' + size + 'px "Trebuchet MS",Arial,sans-serif'
+  c.fillStyle = color
+  c.fillText(str, x, y + 1)
+}
+function sparkle(x, y, r, col = white) {
+  path(
+    [
+      [x, y - r],
+      [x + r * 0.2, y - r * 0.15],
+      [x + r * 0.75, y],
+      [x + r * 0.2, y + r * 0.15],
+      [x, y + r],
+      [x - r * 0.2, y + r * 0.15],
+      [x - r * 0.75, y],
+      [x - r * 0.2, y - r * 0.15],
+    ],
+    col,
+  )
+}
+function eye(x, y, r, col = ink) {
+  oval(x, y, r, r * 1.24, col)
+  dot(x - r * 0.25, y - r * 0.48, r * 0.36, '#fff')
+}
+function meter(x, y, w, h, t, col, base = '#0004') {
+  box(x, y, w, h, h / 2, base)
+  if (t > 0) box(x, y, clamp(w * t, h, w), h, h / 2, col)
+}
+function button(x, y, w, h, str, col = accent, fg = ink, size = 16) {
+  box(x, y + 4, w, h, 14, '#17142966')
+  box(x, y, w, h, 14, col)
+  label(str, x + w / 2, y + h / 2, size, fg)
+}
+function readStore(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem('ugg-' + id + key)) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+function writeStore(key, value) {
+  try {
+    localStorage.setItem('ugg-' + id + key, JSON.stringify(value))
+  } catch {}
+}
+let audio,
+  muted = readStore('-mute', false),
+  best = readStore('-best', 0)
+function tone(n = 600, duration = 0.12, type = 'sine') {
+  if (!audio || muted) return
+  const o = audio.createOscillator(),
+    g = audio.createGain(),
+    now = audio.currentTime
+  o.type = type
+  o.frequency.setValueAtTime(n, now)
+  o.frequency.exponentialRampToValueAtTime(n * 1.35, now + duration)
+  g.gain.setValueAtTime(0.075, now)
+  g.gain.exponentialRampToValueAtTime(0.0001, now + duration)
+  o.connect(g)
+  g.connect(audio.destination)
+  o.start()
+  o.stop(now + duration)
+}
+let time = 0,
+  paused = false,
+  result = null,
+  particles = [],
+  held = false
+function burst(x, y, color, n = 12) {
+  for (let i = 0; i < n; i++)
+    particles.push({ x, y, color, vx: rand(-123, 123), vy: rand(-180, 5), age: 0.55, r: rand(2, 5) })
+}
+function pop(x, y, text, color = white) {
+  particles.push({ x, y, text, color, vx: 0, vy: -58, age: 0.9 })
+}
+function fx(dt) {
+  for (const p of particles) {
+    p.age -= dt
+    p.x += p.vx * dt
+    p.y += p.vy * dt
+    c.globalAlpha = clamp(p.age * 3, 0, 1)
+    if (p.text) label(p.text, p.x, p.y, 17, p.color)
+    else {
+      p.vy += 385 * dt
+      dot(p.x, p.y, p.r, p.color)
+    }
+  }
+  c.globalAlpha = 1
+  particles = particles.filter((p) => p.age > 0)
+}
+function record(value) {
+  if (value > best) {
+    best = value
+    writeStore('-best', value)
+  }
+}
+function finish(header, summary, score) {
+  if (result) return
+  record(score)
+  held = false
+  result = { header, summary }
+  tone(390, 0.45, 'triangle')
+}
+function topbar() {
+  box(12, 10, 376, 48, 18, '#161328e8')
+  label(title, 28, 34, 20, white, 'left')
+  const x = 316
+  path(
+    [
+      [x - 12, 30],
+      [x - 7, 30],
+      [x - 1, 24],
+      [x - 1, 44],
+      [x - 7, 38],
+      [x - 12, 38],
+    ],
+    accent,
+  )
+  if (muted) {
+    line(x + 4, 30, x + 11, 38, accent, 2)
+    line(x + 4, 38, x + 11, 30, accent, 2)
+  } else
+    path(
+      [
+        [x + 4, 28],
+        [x + 12, 34, x + 4, 40],
+      ],
+      null,
+      accent,
+      2.6,
+    )
+  for (const a of [354, 363]) box(a, 25, 5, 18, 2, white)
+}
+function overlay() {
+  box(0, 0, 400, 740, 0, '#120d29b0')
+  box(35, 221, 330, 298, 28, '#26233f', '#ffffff36')
+  label(title.toUpperCase(), 200, 257, 13, accent)
+  label(result?.header || 'Paused', 200, 303, 30)
+  label(result?.summary || 'Your game is on hold.', 200, 346, 16)
+  button(67, 378, 266, 53, result ? 'Play again' : 'Resume')
+  const home = location.pathname.endsWith('/games/' + id + '.html')
+  if (!result) button(67, 450, home ? 127 : 266, 44, 'Restart', '#413e60', white)
+  if (home) button(result ? 67 : 206, 450, result ? 266 : 127, 44, 'Arcade', '#413e60', white)
+}
+function restart() {
+  paused = false
+  result = null
+  particles = []
+  time = 0
+  held = false
+  reset()
+}
+function run() {
+  restart()
+  function point(e) {
+    const b = canvas.getBoundingClientRect()
+    return [((e.clientX - b.left) * 400) / b.width, ((e.clientY - b.top) * 740) / b.height]
+  }
+  canvas.onpointerdown = (e) => {
+    if (!e.isPrimary || e.button !== 0) return
+    try {
+      audio ??= new AudioContext()
+      if (audio.state === 'suspended') audio.resume()
+    } catch {}
+    const [x, y] = point(e)
+    if (paused || result) {
+      if (inside(x, y, 67, 378, 266, 53)) {
+        if (result) restart()
+        else paused = false
+      } else if (inside(x, y, 67, 450, 266, 44)) {
+        if (location.pathname.endsWith('/games/' + id + '.html') && (result || x >= 206))
+          location.href = '../index.html'
+        else if (!result) {
+          if (typeof clearProgress === 'function') clearProgress()
+          restart()
+        }
+      }
+      return
+    }
+    if (y <= 60) {
+      if (x >= 339) {
+        paused = true
+        held = false
+      } else if (x > 286) {
+        muted = !muted
+        writeStore('-mute', muted)
+        tone()
+      }
+      return
+    }
+    canvas.setPointerCapture(e.pointerId)
+    held = true
+    input('down', x, y)
+  }
+  canvas.onpointermove = (e) => {
+    if (e.isPrimary && held && !result && !paused) input('move', ...point(e))
+  }
+  canvas.onpointerup = (e) => {
+    if (e.isPrimary && held) {
+      held = false
+      if (!result && !paused) input('up', ...point(e))
+    }
+  }
+  canvas.onpointercancel = () => (held = false)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && !result) {
+      paused = true
+      held = false
+    }
+  })
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !result) {
+      paused = !paused
+      held = false
+    }
+  })
+  let last = performance.now()
+  function frame(now) {
+    const dt = paused || result ? 0 : clamp((now - last) / 1000, 0, 0.05)
+    last = now
+    time += dt
+    if (dt) update(dt)
+    draw()
+    fx(dt)
+    topbar()
+    if (paused || result) overlay()
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+}
+
+  const shades = [
+  '#ff91a9',
+  '#9cf569',
+  '#ffe661',
+  '#82dcff',
+  '#bc99ff',
+  '#ff945d',
+  '#80f8d4',
+  '#fc79e8',
+  '#fff6ac',
+]
+const radii = [16, 21, 27, 34, 42, 51, 61, 72, 83],
+  limit = 219,
+  bottom = 620
+let blobs, aim, current, next, score, cd, acc, danger, charge, started, highest, aiming
+function monster(x, y, r, n, angle = 0) {
+  transform(x, y, r / 32, angle, () => {
+    const col = shades[n]
+    for (const a of [-1, 1]) {
+      if (n % 3 === 0) {
+        path(
+          [
+            [a * 11, -26],
+            [a * 23, -42],
+            [a * 26, -13],
+          ],
+          '#ffebbd',
+          ink,
+          2,
+        )
+      } else if (n % 3 === 1) {
+        oval(a * 17, -26, 8, 11, col, ink, 2)
+      } else {
+        line(a * 10, -23, a * 15, -35, ink, 2)
+        dot(a * 15, -36, 5, col, ink, 2)
+      }
+    }
+    dot(0, 0, 31, grad(-32, 66, white, col, col), ink, 2)
+    path(
+      [
+        [-24, 12],
+        [0, 39, 24, 12],
+      ],
+      null,
+      '#401e521e',
+      6,
+    )
+    if (n % 3 === 2) {
+      dot(0, -5, 14, white, ink, 1.6)
+      eye(0, -4, 7)
+    } else {
+      eye(-11, -4, 5.5)
+      eye(11, -4, 5.5)
+      if (n >= 4) {
+        line(-16, -14, -7, -10, ink, 2)
+        line(16, -14, 7, -10, ink, 2)
+      }
+    }
+    for (const a of [-1, 1]) oval(a * 19, 6, 5, 3, '#ff618694')
+    if (n % 2)
+      path(
+        [
+          [-6, 9],
+          [0, 16, 6, 9],
+        ],
+        null,
+        ink,
+        2.8,
+      )
+    else oval(0, 12, 5, 4, ink)
+    if (n === 8)
+      path(
+        [
+          [-16, -28],
+          [-19, -43],
+          [-8, -38],
+          [0, -51],
+          [9, -37],
+          [18, -43],
+          [15, -28],
+        ],
+        '#ffd340',
+        ink,
+        2,
+      )
+  })
+}
+function lab(w, h) {
+  box(0, 0, w, h, 0, grad(0, h, '#6562b8', '#aa8be0', '#ded0fa'))
+  for (let i = 0; i < 40; i++) {
+    const x = (i * 83.7) % w,
+      y = (17 + i * i * 63.2) % h
+    if (i % 3) sparkle(x, y, 3 + (i % 6), '#ffffff65')
+    else dot(x, y, 6 + (i % 7), null, '#fff3')
+  }
+}
+function cover() {
+  lab(240, 272)
+  monster(46, 216, 51, 1, -0.28)
+  monster(187, 221, 58, 4, 0.34)
+  monster(117, 154, 62, 2, 0.12)
+  monster(71, 65, 30, 0, -0.25)
+  monster(171, 59, 30, 0, 0.25)
+  sparkle(122, 52, 15)
+  sparkle(30, 133, 13)
+  sparkle(210, 135, 11)
+}
+function reset() {
+  blobs = []
+  aim = 200
+  current = next = 0
+  score = cd = acc = danger = highest = 0
+  charge = 5
+  started = false
+  aiming = false
+}
+function add(x, y, n) {
+  const b = { x, y, n, r: radii[n], vx: 0, vy: 0, a: 0, age: 0 }
+  blobs.push(b)
+  return b
+}
+function input(type, x, y) {
+  if (type === 'down') aiming = y <= 635 && cd === 0
+  if (type === 'down' && inside(x, y, 250, 640, 130, 56)) {
+    if (charge >= 5 && blobs.length) {
+      for (const b of blobs) {
+        b.vx = rand(-200, 200)
+        b.vy = rand(-285, -90)
+      }
+      charge = 0
+      danger = 0
+      tone(160, 0.25)
+    }
+    return
+  }
+  if (!aiming || y > 635 || cd > 0) return
+  const r = radii[current]
+  aim = clamp(x, 22 + r, 378 - r)
+  if (type === 'up') {
+    aiming = false
+    started = true
+    add(aim, 163, current).vy = 55
+    current = next
+    next = floor(rand(0, min(4, 2 + floor(highest / 2))))
+    aim = clamp(aim, 22 + radii[current], 378 - radii[current])
+    cd = 0.38
+    tone(230, 0.12, 'triangle')
+  }
+}
+// Fixed substeps, impulse collisions, positional correction and one merge per pair.
+function simulate(dt) {
+  for (const b of blobs) {
+    b.age += dt
+    b.vy += 1040 * dt
+    b.x += b.vx * dt
+    b.y += b.vy * dt
+    b.a = clamp(b.a + (b.vx * dt) / b.r, -0.65, 0.65) * 0.985
+  }
+  for (let pass = 0; pass < 6; pass++) {
+    for (let i = 0; i < blobs.length; i++) {
+      const a = blobs[i]
+      for (let j = i + 1; j < blobs.length; j++) {
+        const b = blobs[j],
+          dx = b.x - a.x,
+          dy = b.y - a.y,
+          rr = a.r + b.r
+        if (abs(dx) > rr || abs(dy) > rr || dx * dx + dy * dy >= rr * rr) continue
+        const d = hypot(dx, dy) || 0.0001,
+          nx = dx / d,
+          ny = dy / d
+        if (a.n === b.n && a.n < 8) {
+          a.n++
+          a.r = radii[a.n]
+          a.x += dx * 0.5
+          a.y += dy * 0.5
+          a.vx = (a.vx + b.vx) * 0.3
+          a.vy = -65
+          a.age = 0
+          blobs.splice(j, 1)
+          j--
+          const gain = 2 ** a.n
+          score += gain
+          highest = max(highest, a.n)
+          charge = min(5, charge + 1)
+          burst(a.x, a.y, shades[a.n])
+          pop(a.x, a.y - 20, '+' + gain)
+          tone(350 + a.n * 86)
+          record(score)
+          if (a.n === 8) return finish('Crown unlocked!', score + ' points  ·  9 species', score)
+          continue
+        }
+        const share = b.r ** 2 / (a.r ** 2 + b.r ** 2)
+        const overlap = rr - d
+        a.x -= nx * overlap * share
+        a.y -= ny * overlap * share
+        b.x += nx * overlap * (1 - share)
+        b.y += ny * overlap * (1 - share)
+        const v = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny
+        if (v < 0) {
+          const k = v * (v < -60 ? 1.18 : 1)
+          a.vx += nx * k * share
+          a.vy += ny * k * share
+          b.vx -= nx * k * (1 - share)
+          b.vy -= ny * k * (1 - share)
+          a.vx *= 0.989
+          b.vx *= 0.989
+        }
+      }
+      if (a.y > bottom - a.r) {
+        a.y = bottom - a.r
+        a.vy = a.vy > 45 ? -a.vy * 0.19 : 0
+        a.vx *= 0.955
+      }
+      if (a.x < 22 + a.r || a.x > 378 - a.r) {
+        a.x = clamp(a.x, 22 + a.r, 378 - a.r)
+        a.vx *= -0.29
+      }
+    }
+  }
+  const over = blobs.some((b) => b.age > 0.8 && b.y - b.r < limit)
+  danger = over ? danger + dt : max(0, danger - 3 * dt)
+  if (danger > 1.75) finish('Jar full!', score + ' points  ·  Best ' + best, score)
+}
+function update(dt) {
+  cd = max(0, cd - dt)
+  acc += dt
+  while (acc >= 1 / 120 && !result) {
+    simulate(1 / 120)
+    acc -= 1 / 120
+  }
+}
+function draw() {
+  lab(400, 740)
+  box(14, 69, 372, 53, 18, '#292153cf')
+  label('Score  ' + score, 29, 95, 17, white, 'left')
+  label('Best  ' + best, 182, 95, 15, accent)
+  label('Next', 289, 95, 15)
+  monster(351, 96, 18, next)
+  box(17, 193, 366, 432, 18, '#362e66aa', '#f9f3ff', 8)
+  box(11, 187, 378, 12, 6, '#fff8fe')
+  c.setLineDash([6, 6])
+  line(25, limit, 375, limit, danger ? '#ff6484' : '#ffc6ea', 2)
+  c.setLineDash([])
+  if (!cd) {
+    line(aim, 161, aim, 602, '#ffffff38', 1.6)
+    monster(aim, 159 + sin(time * 3) * 2, radii[current], current)
+  }
+  for (const b of blobs) monster(b.x, b.y, b.r, b.n, b.a)
+  if (!started) {
+    monster(163, 347, 28, 0, -0.14)
+    monster(237, 347, 28, 0, 0.14)
+    label('+', 200, 345, 19)
+    label('Match two of a kind', 200, 409, 22)
+    label('Drag to aim, release to drop', 200, 438, 16, '#f6dcff')
+  }
+  if (danger) meter(75, 230, 250, 8, danger / 1.75, '#ff577c')
+  label('EVOLUTION', 23, 653, 12, ink, 'left')
+  for (let i = 0; i < 9; i++) monster(32 + 24 * i, 681, 10, i)
+  button(
+    250,
+    646,
+    130,
+    46,
+    charge === 5 ? 'Shake!' : 'Shake  ' + charge + '/5',
+    charge === 5 ? '#fff7bd' : '#c6b5e0',
+  )
+  label('Keep the stack below the pink line', 200, 719, 14, ink)
+}
+
+  if(preview){cover()}else{run()}
+  })(document.querySelector("canvas"),false)</script></body></html>

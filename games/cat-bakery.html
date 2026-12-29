@@ -1,0 +1,626 @@
+<!doctype html><html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cat Bakery</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at top,#29283e,#0f1019);display:grid;place-items:center;height:100vh;height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);overflow:hidden;overscroll-behavior:none}
+canvas{display:block;width:min(100vw,54.054vh);width:min(100vw,calc((100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * .54054));aspect-ratio:400 / 740;touch-action:none;user-select:none;-webkit-user-select:none;box-shadow:0 16px 80px #0006;cursor:pointer}
+@media(min-width:600px) and (min-height:840px){canvas{max-width:478px;border-radius:24px}}
+</style></head><body><canvas width="800" height="1480" aria-label="Cat Bakery"></canvas>
+<script>((canvas,preview)=>{
+  "use strict"
+  const id="cat-bakery",title="Cat Bakery",accent="#ffaf91"
+  // Game coordinates are always 400 × 740. Cover illustrations use 240 × 272.
+const c = canvas.getContext('2d'),
+  tau = 2 * Math.PI,
+  ink = '#211e38',
+  white = '#fffdf6'
+c.scale(2, 2)
+c.lineCap = c.lineJoin = 'round'
+const { sin, cos, abs, floor, round, hypot, min, max, PI } = Math
+const clamp = (x, a, b) => max(a, min(b, x)),
+  rand = (a, b) => a + Math.random() * (b - a)
+const inside = (x, y, l, t, w, h) => x >= l && y >= t && x < l + w && y < t + h
+function transform(x, y, s, angle, draw) {
+  c.save()
+  c.translate(x, y)
+  c.rotate(angle)
+  c.scale(s, s)
+  draw()
+  c.restore()
+}
+function grad(y, h, ...colors) {
+  const g = c.createLinearGradient(0, y, 0, y + h)
+  colors.forEach((v, i) => g.addColorStop(i / (colors.length - 1), v))
+  return g
+}
+function paint(fill, edge, w) {
+  if (fill) {
+    c.fillStyle = fill
+    c.fill()
+  }
+  if (edge) {
+    c.strokeStyle = edge
+    c.lineWidth = w || 2
+    c.stroke()
+  }
+}
+function box(x, y, w, h, r, col, edge, lw) {
+  c.beginPath()
+  c.roundRect(x, y, w, h, r)
+  paint(col, edge, lw)
+}
+function oval(x, y, rx, ry, col, edge, lw) {
+  c.beginPath()
+  c.ellipse(x, y, rx, ry, 0, 0, tau)
+  paint(col, edge, lw)
+}
+function dot(x, y, r, col, edge, w) {
+  oval(x, y, r, r, col, edge, w)
+}
+function path(points, fill, edge, w) {
+  c.beginPath()
+  c.moveTo(...points[0])
+  for (const p of points.slice(1)) {
+    if (p.length === 2) c.lineTo(...p)
+    else if (p.length === 4) c.quadraticCurveTo(...p)
+    else c.bezierCurveTo(...p)
+  }
+  if (fill) c.closePath()
+  paint(fill, edge, w)
+}
+function line(x, y, X, Y, color, w) {
+  path(
+    [
+      [x, y],
+      [X, Y],
+    ],
+    null,
+    color,
+    w,
+  )
+}
+function label(str, x, y, size, color = white, align = 'center', weight = 800) {
+  c.textBaseline = 'middle'
+  c.textAlign = align
+  c.font = weight + ' ' + size + 'px "Trebuchet MS",Arial,sans-serif'
+  c.fillStyle = color
+  c.fillText(str, x, y + 1)
+}
+function sparkle(x, y, r, col = white) {
+  path(
+    [
+      [x, y - r],
+      [x + r * 0.2, y - r * 0.15],
+      [x + r * 0.75, y],
+      [x + r * 0.2, y + r * 0.15],
+      [x, y + r],
+      [x - r * 0.2, y + r * 0.15],
+      [x - r * 0.75, y],
+      [x - r * 0.2, y - r * 0.15],
+    ],
+    col,
+  )
+}
+function eye(x, y, r, col = ink) {
+  oval(x, y, r, r * 1.24, col)
+  dot(x - r * 0.25, y - r * 0.48, r * 0.36, '#fff')
+}
+function meter(x, y, w, h, t, col, base = '#0004') {
+  box(x, y, w, h, h / 2, base)
+  if (t > 0) box(x, y, clamp(w * t, h, w), h, h / 2, col)
+}
+function button(x, y, w, h, str, col = accent, fg = ink, size = 16) {
+  box(x, y + 4, w, h, 14, '#17142966')
+  box(x, y, w, h, 14, col)
+  label(str, x + w / 2, y + h / 2, size, fg)
+}
+function readStore(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem('ugg-' + id + key)) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+function writeStore(key, value) {
+  try {
+    localStorage.setItem('ugg-' + id + key, JSON.stringify(value))
+  } catch {}
+}
+let audio,
+  muted = readStore('-mute', false),
+  best = readStore('-best', 0)
+function tone(n = 600, duration = 0.12, type = 'sine') {
+  if (!audio || muted) return
+  const o = audio.createOscillator(),
+    g = audio.createGain(),
+    now = audio.currentTime
+  o.type = type
+  o.frequency.setValueAtTime(n, now)
+  o.frequency.exponentialRampToValueAtTime(n * 1.35, now + duration)
+  g.gain.setValueAtTime(0.075, now)
+  g.gain.exponentialRampToValueAtTime(0.0001, now + duration)
+  o.connect(g)
+  g.connect(audio.destination)
+  o.start()
+  o.stop(now + duration)
+}
+let time = 0,
+  paused = false,
+  result = null,
+  particles = [],
+  held = false
+function burst(x, y, color, n = 12) {
+  for (let i = 0; i < n; i++)
+    particles.push({ x, y, color, vx: rand(-123, 123), vy: rand(-180, 5), age: 0.55, r: rand(2, 5) })
+}
+function pop(x, y, text, color = white) {
+  particles.push({ x, y, text, color, vx: 0, vy: -58, age: 0.9 })
+}
+function fx(dt) {
+  for (const p of particles) {
+    p.age -= dt
+    p.x += p.vx * dt
+    p.y += p.vy * dt
+    c.globalAlpha = clamp(p.age * 3, 0, 1)
+    if (p.text) label(p.text, p.x, p.y, 17, p.color)
+    else {
+      p.vy += 385 * dt
+      dot(p.x, p.y, p.r, p.color)
+    }
+  }
+  c.globalAlpha = 1
+  particles = particles.filter((p) => p.age > 0)
+}
+function record(value) {
+  if (value > best) {
+    best = value
+    writeStore('-best', value)
+  }
+}
+function finish(header, summary, score) {
+  if (result) return
+  record(score)
+  held = false
+  result = { header, summary }
+  tone(390, 0.45, 'triangle')
+}
+function topbar() {
+  box(12, 10, 376, 48, 18, '#161328e8')
+  label(title, 28, 34, 20, white, 'left')
+  const x = 316
+  path(
+    [
+      [x - 12, 30],
+      [x - 7, 30],
+      [x - 1, 24],
+      [x - 1, 44],
+      [x - 7, 38],
+      [x - 12, 38],
+    ],
+    accent,
+  )
+  if (muted) {
+    line(x + 4, 30, x + 11, 38, accent, 2)
+    line(x + 4, 38, x + 11, 30, accent, 2)
+  } else
+    path(
+      [
+        [x + 4, 28],
+        [x + 12, 34, x + 4, 40],
+      ],
+      null,
+      accent,
+      2.6,
+    )
+  for (const a of [354, 363]) box(a, 25, 5, 18, 2, white)
+}
+function overlay() {
+  box(0, 0, 400, 740, 0, '#120d29b0')
+  box(35, 221, 330, 298, 28, '#26233f', '#ffffff36')
+  label(title.toUpperCase(), 200, 257, 13, accent)
+  label(result?.header || 'Paused', 200, 303, 30)
+  label(result?.summary || 'Your game is on hold.', 200, 346, 16)
+  button(67, 378, 266, 53, result ? 'Play again' : 'Resume')
+  const home = location.pathname.endsWith('/games/' + id + '.html')
+  if (!result) button(67, 450, home ? 127 : 266, 44, 'Restart', '#413e60', white)
+  if (home) button(result ? 67 : 206, 450, result ? 266 : 127, 44, 'Arcade', '#413e60', white)
+}
+function restart() {
+  paused = false
+  result = null
+  particles = []
+  time = 0
+  held = false
+  reset()
+}
+function run() {
+  restart()
+  function point(e) {
+    const b = canvas.getBoundingClientRect()
+    return [((e.clientX - b.left) * 400) / b.width, ((e.clientY - b.top) * 740) / b.height]
+  }
+  canvas.onpointerdown = (e) => {
+    if (!e.isPrimary || e.button !== 0) return
+    try {
+      audio ??= new AudioContext()
+      if (audio.state === 'suspended') audio.resume()
+    } catch {}
+    const [x, y] = point(e)
+    if (paused || result) {
+      if (inside(x, y, 67, 378, 266, 53)) {
+        if (result) restart()
+        else paused = false
+      } else if (inside(x, y, 67, 450, 266, 44)) {
+        if (location.pathname.endsWith('/games/' + id + '.html') && (result || x >= 206))
+          location.href = '../index.html'
+        else if (!result) {
+          if (typeof clearProgress === 'function') clearProgress()
+          restart()
+        }
+      }
+      return
+    }
+    if (y <= 60) {
+      if (x >= 339) {
+        paused = true
+        held = false
+      } else if (x > 286) {
+        muted = !muted
+        writeStore('-mute', muted)
+        tone()
+      }
+      return
+    }
+    canvas.setPointerCapture(e.pointerId)
+    held = true
+    input('down', x, y)
+  }
+  canvas.onpointermove = (e) => {
+    if (e.isPrimary && held && !result && !paused) input('move', ...point(e))
+  }
+  canvas.onpointerup = (e) => {
+    if (e.isPrimary && held) {
+      held = false
+      if (!result && !paused) input('up', ...point(e))
+    }
+  }
+  canvas.onpointercancel = () => (held = false)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && !result) {
+      paused = true
+      held = false
+    }
+  })
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !result) {
+      paused = !paused
+      held = false
+    }
+  })
+  let last = performance.now()
+  function frame(now) {
+    const dt = paused || result ? 0 : clamp((now - last) / 1000, 0, 0.05)
+    last = now
+    time += dt
+    if (dt) update(dt)
+    draw()
+    fx(dt)
+    topbar()
+    if (paused || result) overlay()
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+}
+
+  const cocoa = '#663337',
+  cream = '#fff4d7',
+  fur = ['#ffa664', '#9da9d4', '#ffe8b0', '#d68e72', '#fff7ef']
+const prices = [5, 8, 12],
+  treats = ['Roll', 'Donut', 'Cake']
+let orders, ovens, coins, served, misses, started, hired, speed, baking, unlocked
+function pastry(x, y, n, s = 1) {
+  transform(x, y, s, 0, () => {
+    if (n === 0) {
+      oval(0, 3, 27, 17, grad(-14, 32, '#ffda74', '#ed8733'), cocoa, 2.5)
+      for (let i = -1; i <= 1; i++) line(i * 12 - 3, -5, i * 12 + 1, -11, '#fff0bb', 4)
+    } else if (n === 1) {
+      oval(0, 4, 23, 19, '#e79247', cocoa, 2.5)
+      oval(0, 0, 23, 18, '#ff91b2', cocoa, 2.5)
+      oval(0, 1, 8, 6, '#a55039', cocoa, 2)
+      for (let i = 0; i < 8; i++) {
+        const a = (i * tau) / 8
+        line(16 * cos(a), 13 * sin(a), 16 * cos(a) + 2, 13 * sin(a) + 3, i % 2 ? cream : '#8d4c38', 2.6)
+      }
+    } else {
+      path(
+        [
+          [-19, 0],
+          [19, 0],
+          [14, 21],
+          [-14, 21],
+        ],
+        '#84d1cd',
+        cocoa,
+        2,
+      )
+      for (let i = -1; i < 2; i++) line(i * 8, 6, i * 7, 17, '#368e97', 2)
+      path(
+        [
+          [-19, 1],
+          [-26, -5, -14, -10],
+          [-17, -17, -2, -17],
+          [7, -28, 11, -13],
+          [20, -12, 17, -8],
+          [26, 3, 12, 3],
+        ],
+        '#fff3d1',
+        cocoa,
+        2,
+      )
+      dot(2, -20, 6, '#ed425f', cocoa, 1.7)
+    }
+  })
+}
+function cat(x, y, s, n, happy = false) {
+  transform(x, y, s, 0, () => {
+    const color = fur[n]
+    box(-31, 14, 62, 50, 23, color, cocoa, 3)
+    oval(0, 50, 20, 21, cream)
+    for (const a of [-1, 1]) {
+      path(
+        [
+          [a * 46, -4],
+          [a * 44, -59, a * 34, -52],
+          [a * 9, -28],
+        ],
+        color,
+        cocoa,
+        3,
+      )
+      path(
+        [
+          [a * 39, -19],
+          [a * 37, -44, a * 34, -42],
+          [a * 19, -21],
+        ],
+        '#ff8e91',
+      )
+    }
+    oval(0, 2, 47, 38, color, cocoa, 3)
+    for (let i = -1; i <= 1; i++) line(i * 10, -29, i * 9, -22 + (i === 0 ? 5 : 0), '#bb693b80', 5)
+    oval(0, 16, 26, 16, cream)
+    for (const a of [-1, 1]) {
+      oval(a * 28, 12, 8, 5, '#ff8b89')
+      if (happy)
+        path(
+          [
+            [a * 25, 2],
+            [a * 20, -7, a * 14, 2],
+          ],
+          null,
+          cocoa,
+          3.4,
+        )
+      else eye(a * 19, 1, 5, cocoa)
+      for (let i = 0; i < 2; i++) line(a * 36, 9 + i * 7, a * 53, 7 + i * 12, cocoa, 1.8)
+      oval(a * 26, 50, 12, 9, color, cocoa, 2.5)
+    }
+    dot(0, 9, 3, cocoa)
+    path(
+      [
+        [-9, 13],
+        [-5, 20, 0, 13],
+        [5, 20, 9, 13],
+      ],
+      null,
+      cocoa,
+      2,
+    )
+  })
+}
+function shop(w, h) {
+  box(0, 0, w, h, 0, grad(0, h, '#93e5df', '#fff5c6'))
+  for (let i = 0; i < 8; i++) oval((i * w) / 7, h * 0.9, 62, h * (0.23 + 0.05 * cos(i)), '#83c7a1')
+  for (let i = 0; i < 4; i++) {
+    const x = (w * i) / 3,
+      y = h * 0.52 + sin(i) * 30
+    box(x - 26, y, 52, 145, 4, cream)
+    path(
+      [
+        [x - 39, y],
+        [x, y - 37],
+        [x + 39, y],
+      ],
+      '#ee8580',
+    )
+    box(x - 10, y + 12, 20, 24, 4, '#a6c2d3')
+  }
+  for (let i = 0; i < 10; i++) {
+    const col = i % 2 ? '#fff4ce' : '#f37171'
+    box((i * w) / 10, 0, w / 10 + 0.6, h * 0.34, 0, col)
+    oval(((i + 0.5) * w) / 10, h * 0.34, w / 20, 14, col)
+  }
+}
+function cover() {
+  shop(240, 215)
+  cat(118, 155, 1.43, 0, true)
+  box(0, 220, 240, 52, 0, '#d8835b')
+  box(0, 220, 240, 13, 6, '#ffcf83', cocoa)
+  pastry(48, 224, 0, 1.12)
+  pastry(121, 222, 2, 1.25)
+  pastry(188, 222, 1, 1.13)
+  sparkle(35, 127, 13)
+  sparkle(205, 161, 10)
+}
+function order(i) {
+  return { n: i ?? floor(rand(0, unlocked)), cat: floor(rand(0, 5)), left: 1, wait: 0 }
+}
+function reset() {
+  coins = served = misses = speed = 0
+  started = hired = false
+  baking = 0
+  unlocked = 2
+  orders = [order(0), order(1), order(0)]
+  ovens = [0, 0, 0]
+}
+function deliver(i) {
+  const o = orders[i],
+    n = o.n
+  if (o.wait || ovens[n] !== 1) return
+  const gain = prices[n] + (o.left > 0.68 ? 3 : 0)
+  coins += gain
+  served++
+  ovens[n] = 0
+  o.wait = 1.3
+  burst(78 + 122 * i, 264, '#ffdc59')
+  pop(78 + 122 * i, 228, '+$' + gain, cocoa)
+  tone(780, 0.25)
+  record(served)
+  if (served === 4) {
+    unlocked = 3
+    pop(200, 402, 'Cake unlocked!', white)
+  }
+  if (served === 25) finish('Five-star bakery!', served + ' served  ·  $' + coins + ' left', served)
+}
+function input(type, x, y) {
+  if (type !== 'down') return
+  const i = floor((x - 17) / 122)
+  if (i >= 0 && i < 3 && y > 150 && y < 370) {
+    if (!orders[i].wait && ovens[orders[i].n] === 1) deliver(i)
+    else if (!orders[i].wait) pop(78 + 122 * i, 235, 'Bake first', cocoa)
+  }
+  if (i >= 0 && i < unlocked && y > 427 && y < 566) {
+    if (!ovens[i]) {
+      started = true
+      ovens[i] = 0.001
+      tone(300)
+    } else if (ovens[i] < 1) ovens[i] = min(1, ovens[i] + 0.16)
+    else {
+      const k = orders.findIndex((o) => !o.wait && o.n === i)
+      if (k >= 0) deliver(k)
+      else pop(200, 410, 'Keep for next order', cream)
+    }
+  }
+  if (inside(x, y, 18, 604, 177, 63) && speed < 3 && coins >= 16 + speed * 12) {
+    coins -= 16 + speed * 12
+    speed++
+    tone(880)
+  }
+  if (inside(x, y, 205, 604, 177, 63) && !hired && coins >= 35) {
+    coins -= 35
+    hired = true
+    tone(880)
+  }
+}
+function update(dt) {
+  if (!started) return
+  baking += dt
+  for (let i = 0; i < 3; i++) {
+    const o = orders[i]
+    if (o.wait) {
+      o.wait -= dt
+      if (o.wait <= 0) orders[i] = order()
+    } else {
+      o.left -= dt / max(8, 19 - served * 0.42 + i)
+      if (o.left <= 0) {
+        o.wait = 1.3
+        o.left = 0
+        misses++
+        tone(120, 0.27)
+        if (misses >= 3)
+          return finish('Shop closed', served + ' served  ·  Best ' + max(served, best), served)
+      }
+    }
+    if (ovens[i] > 0 && ovens[i] < 1) {
+      ovens[i] = min(1, ovens[i] + (dt * (1 + speed * 0.4)) / (3.2 + i * 0.9))
+      if (ovens[i] === 1) tone(580 + i * 80, 0.24)
+    }
+  }
+  if (hired && baking > 1) {
+    baking = 0
+    const i = orders.findIndex((o) => !o.wait && ovens[o.n] === 1)
+    if (i >= 0) deliver(i)
+  }
+}
+function draw() {
+  shop(400, 374)
+  box(14, 67, 372, 47, 15, cream, cocoa)
+  label('$' + coins, 30, 90, 21, cocoa, 'left')
+  label(served + ' / 25 served', 205, 90, 16, cocoa)
+  for (let i = 0; i < 3; i++) label('♥', 312 + 23 * i, 89, 21, i < 3 - misses ? '#e9495d' : '#cdb0a4')
+  box(0, 343, 400, 397, 0, grad(343, 397, '#bd6446', '#803b38'))
+  box(0, 339, 400, 26, 5, '#ffcd82', cocoa, 3)
+  for (let i = 0; i < 3; i++) {
+    const o = orders[i],
+      x = 78 + 122 * i,
+      bob = sin(time * 3 + i) * 2,
+      ready = ovens[o.n] === 1
+    cat(x, 296 + bob, 0.99, o.cat, !!o.wait && !!o.left)
+    if (o.wait) label(o.left ? 'Yum!' : 'Too slow', x, 193, 20, cocoa)
+    else {
+      const border = ready ? '#1ba777' : cocoa
+      path(
+        [
+          [x - 9, 222],
+          [x, 239],
+          [x + 10, 222],
+        ],
+        cream,
+        border,
+        2,
+      )
+      box(x - 48, 151, 96, 74, 19, cream, border, ready ? 4 : 2)
+      pastry(x, 181, o.n, 0.93)
+      meter(x - 36, 210, 72, 6, o.left, o.left < 0.25 ? '#fa455f' : '#48b990', '#e5cbb8')
+    }
+  }
+  const ready = orders.some((o) => !o.wait && ovens[o.n] === 1)
+  label(
+    !started
+      ? 'Tap a pastry below to start baking'
+      : ready
+        ? 'Tap a waiting cat to serve'
+        : 'Tap again to bake faster!',
+    200,
+    396,
+    17,
+    cream,
+  )
+  for (let i = 0; i < 3; i++) {
+    const x = 78 + 122 * i,
+      t = ovens[i],
+      lock = i >= unlocked
+    box(x - 56, 431, 112, 138, 16, '#603335')
+    box(x - 56, 426, 112, 136, 16, lock ? '#cda99a' : t === 1 ? '#93ecc8' : '#fff0c9', cocoa, 2)
+    label(t === 1 ? 'READY' : treats[i], x, 445, 15, cocoa)
+    box(x - 44, 461, 88, 64, 12, t && t < 1 ? '#ffaf5a' : '#9b5944')
+    pastry(x, 494, i, 1.14)
+    if (t > 0 && t < 1) meter(x - 40, 538, 80, 8, t, '#ed774a')
+    else label(lock ? 'Serve 4' : t ? 'Serve' : 'Bake  $' + prices[i], x, 543, 14, cocoa)
+  }
+  label('SHOP UPGRADES', 200, 586, 12, '#ffd497')
+  button(
+    18,
+    605,
+    177,
+    59,
+    speed === 3 ? 'Oven max' : 'Oven +  $' + (16 + speed * 12),
+    coins >= 16 + speed * 12 && speed < 3 ? '#ffe882' : '#e8b298',
+    cocoa,
+  )
+  button(
+    205,
+    605,
+    177,
+    59,
+    hired ? 'Auto-serve on' : 'Hire cat  $35',
+    !hired && coins >= 35 ? '#ffe882' : '#e8b298',
+    cocoa,
+  )
+  label('Fast orders earn a $3 tip', 200, 695, 15, cream)
+  label('Best  ' + best + ' served', 200, 719, 13, '#ffd298')
+}
+
+  if(preview){cover()}else{run()}
+  })(document.querySelector("canvas"),false)</script></body></html>
